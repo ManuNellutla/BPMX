@@ -1,12 +1,12 @@
 """
-Generated visualizations.
+Generated workspace views.
 
-The wireframes in `designs/wireframes/` define four views. This module renders
-them from real data, so an extraction run produces the canvas, the provenance
-ledger, the value portfolio and the review queue rather than only a table.
+The four wireframes in `designs/wireframes/` are the product's UI contract. This
+module renders the same app shell from real extraction data: top bar, process
+rail, toolbar, content surface and inspector. Content is populated from the CPM
+and the validation report; nothing is hand-authored and nothing is interactive.
 
-Every page is static HTML with inline SVG: no JavaScript, no network calls, and
-no state that is not already in the CPM or the validation report.
+Static HTML, inline SVG, no JavaScript, no network calls.
 """
 
 from __future__ import annotations
@@ -41,6 +41,57 @@ CATEGORY_LABEL = {
     "task": "task",
 }
 
+NAV_ITEMS = (
+    ("index.html", "Overview"),
+    ("canvas.html", "Canvas"),
+    ("evidence.html", "Evidence"),
+    ("portfolio.html", "Value"),
+    ("review.html", "Review"),
+)
+
+VERDICT_DOT = {
+    "business_process": "#0e7c7b",
+    "partial_process": "#a96a12",
+    "not_a_process": "#8e3540",
+}
+
+EXTRA_CSS = """
+  body.wf { font-size: 13px; }
+  .atlas-sheetblock { margin-bottom: 20px; }
+  .atlas-sheethead { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+  .atlas-sheethead .n { font-size: 13.5px; font-weight: 650; color: var(--blue-900); }
+  .atlas-sheetmeta { font-family: var(--font-mono); font-size: 9.5px; color: var(--muted-2); }
+  .atlas-sheetlinks { margin-left: auto; font-family: var(--font-mono); font-size: 9.5px; }
+  .atlas-sheetlinks a { color: var(--blue-700); text-decoration: none; margin-left: 9px; }
+  .atlas-sheetlinks a:hover { text-decoration: underline; }
+  .atlas-sheetfoot { margin-top: 7px; font-size: 11.5px; color: var(--muted); display: flex; gap: 16px; flex-wrap: wrap; }
+  .atlas-sheetfoot .k { font-family: var(--font-mono); font-size: 9px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted-2); margin-right: 4px; }
+  .atlas-sheet { overflow: auto; }
+  .atlas-sheet svg { width: auto; height: auto; max-width: none; }
+  .atlas-cols { display: grid; grid-template-columns: minmax(0,1.6fr) minmax(0,1fr); gap: 12px; margin-bottom: 12px; }
+  @media (max-width: 1100px) { .atlas-cols { grid-template-columns: 1fr; } }
+  .atlas-stack { display: flex; flex-direction: column; gap: 12px; }
+  .atlas-node { margin-bottom: 10px; }
+  .atlas-node .wf-panel-head { font-size: 10.5px; letter-spacing: 0; text-transform: none; color: var(--ink); }
+  .atlas-node .wf-panel-head .nm { font-weight: 650; font-size: 12.5px; color: var(--blue-900); letter-spacing: 0; text-transform: none; }
+  .atlas-node .wf-panel-head .right { font-family: var(--font-mono); font-size: 9px; color: var(--muted-2); }
+  .atlas-empty { background: #fbfdff; border: 1px dashed var(--blue-200); border-radius: 6px; padding: 14px 16px; font-size: 12px; color: var(--muted); }
+  .atlas-sub { font-size: 11.5px; color: var(--muted); }
+  .atlas-links a { color: var(--blue-700); text-decoration: none; }
+  .atlas-links a:hover { text-decoration: underline; }
+  .atlas-num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+  .atlas-warn { color: var(--amber-700); }
+  .atlas-risk { color: var(--rose-700); }
+  .atlas-ok { color: var(--teal-700); }
+  .wf-ev q { overflow-wrap: anywhere; }
+  .atlas-tablewrap { overflow-x: auto; }
+  .atlas-sheet { max-width: 100%; }
+"""
+
+
+# --------------------------------------------------------------------------- #
+# small helpers
+# --------------------------------------------------------------------------- #
 
 def esc(value) -> str:
     return html.escape(str(value if value is not None else ""))
@@ -56,42 +107,208 @@ def model_of(entry: dict, models: dict) -> dict:
     return models.get(key) or {}
 
 
-def _page(project: dict, run: dict, title: str, active: str, lede: str,
-          body: str, meta: list[str] | None = None) -> str:
-    pills = "".join(f'<span class="pill pill--unit">{esc(m)}</span>' for m in (meta or []))
+def _verdict_badge(verdict: str) -> str:
+    pill, label = render.KIND_PILL.get(verdict, ("pill--later", str(verdict or "").replace("_", " ")))
+    css = "wf-status wf-status--ok" if verdict == "business_process" else (
+        "wf-status wf-status--draft" if verdict == "partial_process" else "wf-status")
+    return f'<span class="{css}">{esc(label)}</span>'
+
+
+def _nodes(process: dict) -> list[dict]:
+    return [n for n in process.get("nodes", []) if isinstance(n, dict) and n.get("id")]
+
+
+def _evidence_count(process: dict) -> int:
+    return sum(len(n.get("evidence") or []) for n in _nodes(process))
+
+
+def _quantified(entry: dict, process: dict) -> bool:
+    outcome = ((process.get("value") or {}).get("outcome") or {})
+    return bool(outcome)
+
+
+def _review_count(entries: list[dict]) -> int:
+    count = 0
+    for entry in entries:
+        audit = entry.get("audit") or {}
+        if (entry.get("verdict") != "business_process" or entry.get("findings")
+                or audit.get("unresolved")):
+            count += 1
+    return count
+
+
+def _sources(entries: list[dict], models: dict) -> list[tuple[str, int]]:
+    seen: dict[str, int] = {}
+    for entry in entries:
+        for node in _nodes(model_of(entry, models)):
+            for evidence in node.get("evidence") or []:
+                path = (evidence.get("locator") or {}).get("path") or (evidence.get("locator") or {}).get("file")
+                if path:
+                    seen[path] = seen.get(path, 0) + 1
+    return sorted(seen.items(), key=lambda kv: (-kv[1], kv[0]))
+
+
+def _coverage_meter(matched: int, checked: int) -> str:
+    pct = round(matched / checked * 100) if checked else 100
+    return (
+        f'<div class="wf-meter"><i style="width:{pct}%"></i></div>'
+        f'<div class="wf-meter-row"><span>{matched}/{checked} quotes verified</span><span>{pct}%</span></div>'
+    )
+
+
+def _kv(pairs: list[tuple[str, str]]) -> str:
+    rows = "".join(f"<dt>{esc(key)}</dt><dd>{value}</dd>" for key, value in pairs)
+    return f'<dl class="wf-kv">{rows}</dl>'
+
+
+def _ins_head(kicker: str, title: str, sub: str) -> str:
+    return (f'<div class="wf-ins-head"><div class="type">{esc(kicker)}</div>'
+            f'<h3>{esc(title)}</h3><div class="eid">{esc(sub)}</div></div>')
+
+
+def _ins_sec(title: str, inner: str) -> str:
+    return f'<div class="wf-sec"><h4>{esc(title)}</h4>{inner}</div>'
+
+
+# --------------------------------------------------------------------------- #
+# shell
+# --------------------------------------------------------------------------- #
+
+def _top(project: dict, run: dict, active: str, section: str) -> str:
+    buttons = "".join(
+        f'<a class="wf-btn wf-btn--sm{" wf-btn--primary" if href == active else ""}" '
+        f'href="{href}">{label}</a>'
+        for href, label in NAV_ITEMS
+    )
+    return f"""<div class="wf-top">
+  <div class="wf-brand"><span class="wf-mark">PA</span> Process Atlas</div>
+  <div class="wf-top-project">{esc(project.get("name", ""))} / <b>{esc(section)}</b></div>
+  <div class="wf-top-right">
+    <span class="wf-ribbon">Generated</span>
+    <span class="wf-status">{esc(run.get("provider", ""))}</span>
+    {buttons}
+  </div>
+</div>"""
+
+
+def _rail(entries: list[dict], models: dict, active: str) -> str:
+    facts = [
+        ("index.html", "Overview", "#3485c4", len(entries)),
+        ("canvas.html", "Canvas", "#0e7c7b",
+         sum(1 for e in entries if _nodes(model_of(e, models)))),
+        ("evidence.html", "Evidence", "#7e93a5",
+         sum(_evidence_count(model_of(e, models)) for e in entries)),
+        ("portfolio.html", "Value", "#a96a12",
+         sum(1 for e in entries if _quantified(e, model_of(e, models)))),
+        ("review.html", "Review", "#8e3540", _review_count(entries)),
+    ]
+    workspace = "".join(
+        f'<a class="wf-tree{" is-active" if href == active else ""}" href="{href}">'
+        f'<span class="dot" style="background:{color}"></span> {label} <small>{count}</small></a>'
+        for href, label, color, count in facts
+    )
+
+    process_rows = []
+    for entry in entries:
+        dot = VERDICT_DOT.get(entry.get("verdict"), "#7e93a5")
+        count = entry.get("activities", 0)
+        process_rows.append(
+            f'<a class="wf-tree" href="canvas.html#proc-{esc(slug_of(entry))}">'
+            f'<span class="dot" style="background:{dot}"></span> {esc(entry.get("name", ""))} '
+            f'<small>{count} act</small></a>'
+        )
+    process_rows = "".join(process_rows) or '<div class="atlas-sub" style="padding:4px 8px">No processes.</div>'
+
+    source_rows = []
+    for path, count in _sources(entries, models)[:8]:
+        label = "/".join(Path(path).parts[-2:])
+        source_rows.append(
+            f'<a class="wf-tree" href="evidence.html" title="{esc(path)}">'
+            f'<span class="dot" style="background:#3485c4"></span> '
+            f'{esc(label)} <small>{count}</small></a>'
+        )
+    source_rows = "".join(source_rows) or '<div class="atlas-sub" style="padding:4px 8px">No sources.</div>'
+
+    return f"""<aside class="wf-rail">
+  <div class="wf-rail-title">Workspace</div>
+  {workspace}
+  <div class="wf-rail-title">Processes</div>
+  {process_rows}
+  <div class="wf-rail-title">Sources</div>
+  {source_rows}
+  <div class="wf-rail-title">Model</div>
+  <a class="wf-tree" href="index.html"><span class="dot" style="background:#7e93a5"></span> CPM 1.0 <small>schema</small></a>
+  <a class="wf-tree" href="canvas.html"><span class="dot" style="background:#3485c4"></span> BPMN 2.0 <small>projection</small></a>
+</aside>"""
+
+
+def _shell(project: dict, run: dict, entries: list[dict], models: dict, active: str,
+           section: str, toolbar: str, body: str, inspector: str, scroll: bool = True,
+           footer: str = "") -> str:
+    surface = "wf-scroll" if scroll else "wf-canvas"
+    foot = f'<div class="wf-foot">{footer}</div>' if footer else ""
     return f"""<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{esc(project.get("name", "Process Atlas"))} — {esc(title)}</title>
+<title>{esc(project.get("name", "Process Atlas"))} — {esc(section)}</title>
 <link rel="stylesheet" href="assets/styles.css">
-<style>{render.ATLAS_CSS}</style>
+<link rel="stylesheet" href="assets/view.css">
+<style>{EXTRA_CSS}</style>
 </head>
-<body>
-<div class="wrap">
-  {render.nav(active)}
-  <header class="view-head">
-    <h1>{esc(title)}</h1>
-    <p>{lede}</p>
-    <div class="meta">
-      <span class="pill pill--core">{esc(project.get("name", ""))}</span>
-      {pills}
-    </div>
-  </header>
-  {body}
-  <div class="foot">
-    Generated by the Process Atlas extraction agent from the canonical process model.
-    Static HTML and SVG · no JavaScript · no network calls at read time.
-  </div>
+<body class="wf">
+{_top(project, run, active, section)}
+<div class="wf-body">
+  {_rail(entries, models, active)}
+  <main class="wf-center">
+    <div class="wf-toolbar">{toolbar}</div>
+    <div class="{surface}">{body}</div>
+    {foot}
+  </main>
+  <aside class="wf-inspector">{inspector}</aside>
 </div>
 </body>
 </html>
 """
 
 
+def _toolbar(title: str, meta: str, pills: str = "") -> str:
+    return (f'<div class="title">{esc(title)} <span class="atlas-sheetmeta">· {esc(meta)}</span></div>'
+            f'{pills}')
+
+
+def _run_kv(run: dict) -> str:
+    return _kv([
+        ("Provider", esc(run.get("provider", ""))),
+        ("Model", esc(run.get("model", ""))),
+        ("Files", f'<span class="atlas-num">{esc(run.get("filesScanned", 0))}</span>'),
+        ("Signals", f'<span class="atlas-num">{esc(run.get("signalsFound", 0))}</span>'),
+        ("Validator", esc(run.get("validatorVersion", ""))),
+        ("Generated", f'<span class="atlas-num">{esc(run.get("generatedAt", ""))}</span>'),
+    ])
+
+
+def _model_ref(project: dict) -> str:
+    return (f'<div class="wf-chain"><span>CPM 1.0</span><i>→</i>'
+            f'<span>{esc(project.get("id", ""))}</span><i>→</i><span>BPMN</span></div>'
+            f'<div class="wf-note">Canonical JSON, deterministic projections. No hand edits.</div>')
+
+
+def _base_inspector(project: dict, run: dict, entries: list[dict], models: dict) -> str:
+    checked = sum(int((e.get("audit") or {}).get("checked", 0)) for e in entries)
+    matched = sum(int((e.get("audit") or {}).get("matched", 0)) for e in entries)
+    return (
+        _ins_head("Project model", project.get("name", ""),
+                  f'{project.get("id", "")} · CPM 1.0')
+        + _ins_sec("Run", _run_kv(run))
+        + _ins_sec("Evidence", _coverage_meter(matched, checked))
+        + _ins_sec("Model reference", _model_ref(project))
+    )
+
+
 # --------------------------------------------------------------------------- #
-# geometry helpers
+# geometry and diagram
 # --------------------------------------------------------------------------- #
 
 def _wrap(text: str, width: int, max_lines: int = 3) -> list[str]:
@@ -230,10 +447,8 @@ def _node_shape(node: dict, box: dict, uid: str) -> str:
 def _svg(process: dict, uid: str) -> str:
     geo = render.layout(process)
     lanes = process.get("lanes") or [{"id": "lane_default", "name": "Default"}]
-    nodes = [n for n in process.get("nodes", []) if isinstance(n, dict) and n.get("id")]
+    nodes = _nodes(process)
     edges = [e for e in process.get("edges", []) if isinstance(e, dict)]
-    by_id = {n["id"]: n for n in nodes}
-    lane_index = {lane.get("id"): i for i, lane in enumerate(lanes)}
     width = geo["width"]
     height = geo["height"]
     lane_height = 180
@@ -249,7 +464,7 @@ def _svg(process: dict, uid: str) -> str:
         "</defs>",
         f'<rect x="16" y="8" width="{width + 24}" height="{height + 20}" rx="4" '
         f'fill="#ffffff" stroke="#b9cfe2"/>',
-        f'<g transform="translate(0,14)">',
+        '<g transform="translate(0,14)">',
     ]
 
     for i, lane in enumerate(lanes):
@@ -269,9 +484,7 @@ def _svg(process: dict, uid: str) -> str:
             f'font-weight="650">{esc(lane.get("name", ""))}</text>'
         )
         if i:
-            parts.append(
-                f'<line x1="44" y1="{y}" x2="{40 + width}" y2="{y}" stroke="#cfe0ee"/>'
-            )
+            parts.append(f'<line x1="44" y1="{y}" x2="{40 + width}" y2="{y}" stroke="#cfe0ee"/>')
 
     parts.append(f'<line x1="150" y1="0" x2="150" y2="{height}" stroke="#cfe0ee"/>')
     parts.append(f'<line x1="44" y1="0" x2="44" y2="{height}" stroke="#cfe0ee"/>')
@@ -303,7 +516,7 @@ def _svg(process: dict, uid: str) -> str:
 
 
 # --------------------------------------------------------------------------- #
-# shared fragments
+# locator helpers
 # --------------------------------------------------------------------------- #
 
 def _verified_map(audit: dict) -> dict:
@@ -363,136 +576,274 @@ def _movement_percent(outcome: dict) -> float | None:
 
 
 # --------------------------------------------------------------------------- #
-# 1. BPMN canvas
+# 1. Overview
+# --------------------------------------------------------------------------- #
+
+def overview_page(project: dict, run: dict, entries: list[dict], models: dict) -> str:
+    total = len(entries)
+    accepted = sum(1 for e in entries if e.get("verdict") == "business_process")
+    activities = sum(e.get("activities", 0) for e in entries)
+    checked = sum(int((e.get("audit") or {}).get("checked", 0)) for e in entries)
+    matched = sum(int((e.get("audit") or {}).get("matched", 0)) for e in entries)
+
+    kpis = f"""<div class="wf-kpis">
+  <div class="wf-kpi"><div class="v">{total}</div><div class="k">processes</div></div>
+  <div class="wf-kpi"><div class="v">{accepted}</div><div class="k">accepted</div></div>
+  <div class="wf-kpi"><div class="v">{matched}/{checked}</div><div class="k">quotes verified</div></div>
+  <div class="wf-kpi"><div class="v">{activities}</div><div class="k">activities</div></div>
+</div>"""
+
+    rows = []
+    for entry in entries:
+        process = model_of(entry, models)
+        links = []
+        if entry.get("bpmn"):
+            links.append(f'<a href="{esc(entry["bpmn"])}">BPMN</a>')
+        if entry.get("cpm"):
+            links.append(f'<a href="{esc(entry["cpm"])}">CPM</a>')
+        if entry.get("md"):
+            links.append(f'<a href="{esc(entry["md"])}">MD</a>')
+        audit = entry.get("audit") or {}
+        rows.append(
+            "<tr>"
+            f'<td><a class="atlas-links" href="canvas.html#proc-{esc(slug_of(entry))}">'
+            f'<b>{esc(entry.get("name", ""))}</b></a>'
+            f'<div class="atlas-sub">{esc(entry.get("domain", ""))}</div></td>'
+            f'<td>{_verdict_badge(entry.get("verdict", ""))}</td>'
+            f'<td class="atlas-num">{esc(entry.get("score", 0))}</td>'
+            f'<td class="atlas-num">{esc(entry.get("activities", 0))}</td>'
+            f'<td class="atlas-num">{esc(entry.get("lanes", 0))}</td>'
+            f'<td class="atlas-num">{esc(audit.get("matched", 0))}/{esc(audit.get("checked", 0))}</td>'
+            f'<td class="atlas-links">{" · ".join(links)}</td>'
+            "</tr>"
+        )
+    process_panel = f"""<div class="wf-panel" style="margin-bottom:12px">
+  <div class="wf-panel-head">Extracted processes <span class="right">verdict · score · evidence</span></div>
+  <table class="wf-table">
+    <thead><tr><th>Process</th><th>Verdict</th><th>Score</th><th>Activities</th><th>Lanes</th><th>Evidence</th><th>Artefacts</th></tr></thead>
+    <tbody>{''.join(rows) or '<tr><td colspan="7">No processes extracted.</td></tr>'}</tbody>
+  </table>
+</div>"""
+
+    value_rows = []
+    for entry in entries:
+        process = model_of(entry, models)
+        movement, metric = _value_summary(process.get("value") or {})
+        outcome = ((process.get("value") or {}).get("outcome") or {})
+        if outcome:
+            value_rows.append(
+                "<tr>"
+                f'<td>{esc(entry.get("name", ""))}</td>'
+                f'<td>{esc(", ".join((process.get("value") or {}).get("lever") or []))}</td>'
+                f'<td>{esc(metric)}</td><td class="atlas-num">{esc(movement)}</td>'
+                f'<td>{esc(outcome.get("horizon") or "—")}</td>'
+                f'<td><span class="wf-badge wf-badge--mod">{esc(outcome.get("basis") or "—")}</span></td>'
+                "</tr>"
+            )
+        else:
+            value_rows.append(
+                "<tr>"
+                f'<td>{esc(entry.get("name", ""))}</td>'
+                f'<td>{esc(", ".join((process.get("value") or {}).get("lever") or ["—"]))}</td>'
+                f'<td colspan="3" class="atlas-sub">{esc(metric)}</td>'
+                '<td><span class="wf-badge wf-badge--del">unquantified</span></td>'
+                "</tr>"
+            )
+    value_panel = f"""<div class="wf-panel" style="margin-bottom:12px">
+  <div class="wf-panel-head">Business outcomes <span class="right">metric · movement · basis</span></div>
+  <table class="wf-table">
+    <thead><tr><th>Process</th><th>Lever</th><th>Metric</th><th>Baseline → target</th><th>Horizon</th><th>Basis</th></tr></thead>
+    <tbody>{''.join(value_rows) or '<tr><td colspan="6">No value captured.</td></tr>'}</tbody>
+  </table>
+</div>"""
+
+    manifest_panel = f"""<div class="wf-panel">
+  <div class="wf-panel-head">Run manifest</div>
+  <div class="wf-panel-body">
+    {_kv([
+        ("Repository", f'<span class="atlas-num">{esc(run.get("repo", ""))}</span>'),
+        ("Configuration", f'<span class="atlas-num">{esc(run.get("config") or "defaults, auto-discovery")}</span>'),
+        ("Provider", esc(f'{run.get("provider", "")} · {run.get("model", "")}')),
+        ("Files scanned", f'<span class="atlas-num">{esc(run.get("filesScanned", 0))}</span>'),
+        ("Signals", f'<span class="atlas-num">{esc(run.get("signalsFound", 0))}</span>'),
+        ("Generated", f'<span class="atlas-num">{esc(run.get("generatedAt", ""))}</span>'),
+    ])}
+  </div>
+</div>"""
+
+    body = kpis + process_panel + value_panel + manifest_panel
+
+    inspector = (
+        _base_inspector(project, run, entries, models)
+        + _ins_sec("Views", (
+            '<div class="atlas-sub" style="line-height:1.9">'
+            '<a class="atlas-links" href="canvas.html">Canvas</a> — BPMN lanes and evidence counts<br>'
+            '<a class="atlas-links" href="evidence.html">Evidence</a> — locators, quotes, verification<br>'
+            '<a class="atlas-links" href="portfolio.html">Value</a> — movement, effort, priority<br>'
+            '<a class="atlas-links" href="review.html">Review</a> — queue and version diff'
+            '</div>'
+        ))
+        + _ins_sec("Note", (
+            '<div class="wf-note">Static output generated from source. '
+            'Every activity carries a code locator and a verbatim quote; '
+            'a partial verdict means the sequence is real but the contract is incomplete.</div>'
+        ))
+    )
+
+    toolbar = _toolbar("Overview", f'{project.get("id", "")} · {run.get("generatedAt", "")}',
+                       f'<span class="wf-status wf-status--ok">{accepted}/{total} accepted</span>'
+                       f'<span class="wf-status">{esc(run.get("validatorVersion", ""))}</span>')
+
+    return _shell(project, run, entries, models, "index.html", "Overview",
+                  toolbar, body, inspector)
+
+
+# --------------------------------------------------------------------------- #
+# 2. BPMN canvas
 # --------------------------------------------------------------------------- #
 
 def canvas_page(project: dict, run: dict, entries: list[dict], models: dict) -> str:
-    sections = []
+    blocks = []
     drawn = 0
+    total_nodes = 0
     for entry in entries:
         process = model_of(entry, models)
-        if not process.get("nodes"):
+        if not _nodes(process):
             continue
         drawn += 1
+        nodes = _nodes(process)
+        total_nodes += len(nodes)
         slug = slug_of(entry)
-        uid = f"p{drawn}"
-        verdict = entry.get("verdict", "")
-        pill, label = render.KIND_PILL.get(verdict, ("pill--later", verdict.replace("_", " ")))
-        lanes = process.get("lanes") or []
-        activities = [n for n in process.get("nodes", []) if (n.get("type") or "").endswith("Task")]
-        gateways = [n for n in process.get("nodes", []) if (n.get("type") or "").endswith("Gateway")]
-        audit = entry.get("audit") or {}
+        activities = [n for n in nodes if (n.get("type") or "").endswith("Task")]
         scope = process.get("scope") or {}
         value = process.get("value") or {}
         movement, metric = _value_summary(value)
         findings = entry.get("findings") or []
-
-        decisions = "".join(
-            f'<li>{esc(g.get("name", ""))} <span class="muted mono">'
-            f'{len([e for e in process.get("edges", []) if e.get("from") == g.get("id")])} branches</span></li>'
-            for g in gateways
-        ) or '<li class="muted">No decisions in the model.</li>'
-        finding_html = "".join(
-            f'<li><span class="pill pill--warn">{esc(f.get("code", ""))}</span> {esc(f.get("message", ""))}</li>'
-            for f in findings
-        ) or '<li class="muted">No findings from the validator.</li>'
-        links = [f'<a href="{esc(entry.get("cpm"))}">CPM JSON</a>']
+        audit = entry.get("audit") or {}
+        links = [f'<a href="{esc(entry.get("cpm"))}">CPM</a>']
         if entry.get("bpmn"):
-            links.append(f'<a href="{esc(entry["bpmn"])}">BPMN 2.0</a>')
+            links.append(f'<a href="{esc(entry["bpmn"])}">BPMN</a>')
         if entry.get("md"):
-            links.append(f'<a href="{esc(entry["md"])}">Markdown</a>')
-
-        sections.append(f"""
-  <section class="panel" id="proc-{esc(slug)}">
-    <h3>{esc(entry.get("name", ""))} <span class="pill {pill}">{esc(label)}</span></h3>
-    <div class="sub">
-      {esc(process.get("domain", ""))} · score {esc(entry.get("score", 0))} ·
-      {len(activities)} activities · {len(lanes)} lanes · quotes
-      {esc(audit.get("matched", 0))}/{esc(audit.get("checked", 0))}
-    </div>
-    <div class="canvas-scroll">{_svg(process, uid)}</div>
-    <div class="legend">
-      <span><i style="background:#f0f7fc;border:1px solid #9ac4e4"></i>automated / service step</span>
-      <span><i style="background:#fdf4e4;border:1px solid #dfb87a"></i>manual / user step</span>
-      <span><i style="background:#fdf4e4;border:1px solid #a96a12"></i>decision</span>
-      <span><i style="background:#0e7c7b"></i>evidence count</span>
-      <span><i style="background:#0e7c7b"></i>high confidence ≥ 0.85</span>
-      <span><i style="background:#a96a12"></i>0.70–0.85</span>
-      <span><i style="background:#8e3540"></i>&lt; 0.70</span>
-      <span>labels link to the evidence ledger</span>
-    </div>
-    <div class="detailgrid">
-      <div class="panel">
-        <h3 style="font-size:13px">Scope</h3>
-        <div class="meter-row"><span>Trigger</span></div>
-        <div style="font-size:12.5px;margin-bottom:8px">{esc(scope.get("trigger") or "—")}</div>
-        <div class="meter-row"><span>Outcome</span></div>
-        <div style="font-size:12.5px">{esc(scope.get("outcome") or "—")}</div>
-      </div>
-      <div class="panel">
-        <h3 style="font-size:13px">Business value</h3>
-        <div style="font-size:12.5px;margin-bottom:4px">{esc(metric)}</div>
-        <div class="mono" style="font-size:12px;color:var(--blue-700)">{esc(movement)}</div>
-        <div class="muted" style="font-size:11.5px;margin-top:6px">
-          lever {esc(", ".join(value.get("lever") or ["—"]))}
-          · basis {esc(((value.get("outcome") or {}).get("basis")) or "—")}
-        </div>
-      </div>
-      <div class="panel">
-        <h3 style="font-size:13px">Decisions</h3>
-        <ul style="margin:6px 0 0;padding-left:18px;font-size:12.5px;line-height:1.7">{decisions}</ul>
-      </div>
-      <div class="panel">
-        <h3 style="font-size:13px">Validator</h3>
-        <ul style="margin:6px 0 0;padding-left:18px;font-size:12.5px;line-height:1.7">{finding_html}</ul>
-        <div class="muted" style="font-size:11.5px;margin-top:8px;line-height:1.8">
-          {' · '.join(links)}<br>
-          <a href="evidence.html#proc-{esc(slug)}">Evidence ledger →</a>
-        </div>
-      </div>
-    </div>
-  </section>""")
-
-    if not drawn:
-        body = ('<div class="empty">No process model was accepted, so there is no canvas to draw. '
-                'The <a href="review.html">review queue</a> lists what was rejected and why.</div>')
-    else:
-        body = (
-            '<div class="panel" style="background:var(--blue-50);border-color:var(--blue-100);'
-            'font-size:12.5px;color:var(--blue-800)">'
-            'Each diagram is a deterministic projection of its CPM: lane bands come from '
-            '<code>lanes</code>, columns from the longest path, and the badge on a node is the number '
-            'of evidence entries behind it. Nothing on this page is hand-authored.</div>'
-            + "".join(sections)
+            links.append(f'<a href="{esc(entry["md"])}">MD</a>')
+        links.append(f'<a href="evidence.html#proc-{esc(slug)}">Evidence</a>')
+        finding_pill = (
+            f'<span class="wf-status wf-status--draft">{len(findings)} finding'
+            f'{"s" if len(findings) != 1 else ""}</span>' if findings else ""
         )
 
-    return _page(
-        project, run, "BPMN canvas",
-        "canvas.html",
-        "Lanes, sequence flows and decisions as exported to BPMN 2.0, with evidence counts, "
-        "confidence bars and manual-effort heat. Every label links to the evidence behind it.",
-        body,
-        meta=[f"{drawn} diagrams", f"provider {run.get('provider', '')}",
-              f"validator {run.get('validatorVersion', '')}"],
+        blocks.append(f"""<div class="atlas-sheetblock" id="proc-{esc(slug)}">
+  <div class="atlas-sheethead">
+    <span class="n">{esc(entry.get("name", ""))}</span>
+    {_verdict_badge(entry.get("verdict", ""))}
+    <span class="wf-status wf-status--ok">{esc(audit.get("matched", 0))}/{esc(audit.get("checked", 0))} evidence</span>
+    {finding_pill}
+    <span class="atlas-sheetmeta">{esc(process.get("domain", ""))} · score {esc(entry.get("score", 0))} ·
+      {len(activities)} activities · {len(process.get("lanes") or [])} lanes</span>
+    <span class="atlas-sheetlinks">{' '.join(links)}</span>
+  </div>
+  <div class="wf-sheet atlas-sheet">{_svg(process, f"p{drawn}")}</div>
+  <div class="atlas-sheetfoot">
+    <span><span class="k">trigger</span>{esc(scope.get("trigger") or "—")}</span>
+    <span><span class="k">outcome</span>{esc(scope.get("outcome") or "—")}</span>
+    <span><span class="k">value</span>{esc(metric)} · {esc(movement)}</span>
+  </div>
+</div>""")
+
+    if not blocks:
+        body = ('<div class="atlas-empty">No process model was accepted, so there is no canvas to draw. '
+                'The <a class="atlas-links" href="review.html">review queue</a> lists what was rejected and why.</div>')
+    else:
+        body = "".join(blocks)
+
+    footer = (
+        '<span><span class="k">evidence</span>teal count per node</span>'
+        '<span><span class="k">confidence</span>teal ≥0.85 · amber 0.70–0.85 · rose &lt;0.70</span>'
+        '<span><span class="k">heat</span>amber = manual step</span>'
+        '<span><span class="k">locator</span>path:line · page+bbox · timecode</span>'
+        '<span style="margin-left:auto"><span class="k">source</span>CPM → BPMN DI</span>'
     )
+
+    proc_blocks = []
+    for entry in entries:
+        process = model_of(entry, models)
+        if not _nodes(process):
+            continue
+        movement, metric = _value_summary(process.get("value") or {})
+        scope = process.get("scope") or {}
+        links = f'<a class="atlas-links" href="{esc(entry.get("cpm"))}">CPM</a>'
+        if entry.get("bpmn"):
+            links += f' · <a class="atlas-links" href="{esc(entry["bpmn"])}">BPMN</a>'
+        if entry.get("md"):
+            links += f' · <a class="atlas-links" href="{esc(entry["md"])}">MD</a>'
+        proc_blocks.append(f"""<div style="padding:0 0 10px;margin-bottom:10px;border-bottom:1px solid var(--line-2)">
+  <div style="font-weight:650;color:var(--blue-900);font-size:12px">
+    <a class="atlas-links" href="#proc-{esc(slug_of(entry))}">{esc(entry.get("name", ""))}</a>
+    {_verdict_badge(entry.get("verdict", ""))}</div>
+  <div class="atlas-sub" style="margin-top:3px">{esc(entry.get("score", 0))}/100 ·
+    {esc(entry.get("activities", 0))} activities · {esc(entry.get("lanes", 0))} lanes</div>
+  <div class="atlas-sub">Trigger: {esc(scope.get("trigger") or "—")}</div>
+  <div class="atlas-sub">Outcome: {esc(scope.get("outcome") or "—")}</div>
+  <div class="atlas-sub">Value: {esc(metric)} · {esc(movement)}</div>
+  <div class="wf-note">{links}</div>
+</div>""")
+
+    inspector = (
+        _ins_head("Project model", project.get("name", ""),
+                  f'{project.get("id", "")} · CPM 1.0')
+        + _ins_sec("Processes", "".join(proc_blocks) or '<div class="atlas-sub">No models.</div>')
+        + _ins_sec("Run", _run_kv(run))
+        + _ins_sec("Evidence", _coverage_meter(
+            sum(int((e.get("audit") or {}).get("matched", 0)) for e in entries),
+            sum(int((e.get("audit") or {}).get("checked", 0)) for e in entries)))
+        + _ins_sec("Model reference", _model_ref(project))
+    )
+
+    toolbar = _toolbar(
+        "BPMN canvas",
+        f'{drawn} diagrams · {total_nodes} elements',
+        f'<span class="wf-status wf-status--ok">evidence on</span>'
+        f'<span class="wf-status">heat: task type</span>'
+        f'<span class="wf-status">fit: actual size</span>'
+    )
+
+    return _shell(project, run, entries, models, "canvas.html", "Canvas",
+                  toolbar, body, inspector, scroll=False, footer=footer)
 
 
 # --------------------------------------------------------------------------- #
-# 2. Evidence and provenance
+# 3. Evidence and provenance
 # --------------------------------------------------------------------------- #
 
 def evidence_page(project: dict, run: dict, entries: list[dict], models: dict) -> str:
     sections = []
     total_quotes = total_verified = 0
+    coverage_rows = []
+    unresolved_items = []
+
     for entry in entries:
         process = model_of(entry, models)
-        nodes = [n for n in process.get("nodes", []) if isinstance(n, dict) and n.get("id")]
+        nodes = _nodes(process)
         if not nodes:
             continue
         slug = slug_of(entry)
         audit = entry.get("audit") or {}
         verified = _verified_map(audit)
         lanes = {lane.get("id"): lane.get("name") for lane in process.get("lanes", [])}
+        coverage_rows.append(
+            f'<div style="margin-bottom:9px"><div class="wf-meter-row">'
+            f'<span>{esc(entry.get("name", ""))}</span>'
+            f'<span>{esc(audit.get("matched", 0))}/{esc(audit.get("checked", 0))}</span></div>'
+            + _coverage_meter(int(audit.get("matched", 0)), int(audit.get("checked", 0)))
+            + "</div>"
+        )
+        for item in audit.get("unresolved") or []:
+            unresolved_items.append(
+                f'<div class="wf-ev"><div class="wf-ev-top">'
+                f'<span class="wf-ev-kind wf-ev-kind--code">CODE</span>'
+                f'<span class="wf-ev-loc">{esc(item.get("path"))}:{esc(item.get("startLine"))}</span></div>'
+                f'<div class="atlas-sub atlas-risk">{esc(item.get("reason", ""))}</div></div>'
+            )
+
         cards = []
         for node in nodes:
             entries_for_node = node.get("evidence") or []
@@ -506,80 +857,86 @@ def evidence_page(project: dict, run: dict, entries: list[dict], models: dict) -
                            locator.get("startLine"))
                     ok = verified.get(key)
                     if ok is True:
-                        status = '<span class="pill pill--ok">verified</span>'
+                        status = '<span class="wf-badge wf-badge--add">verified</span>'
                         verified_here = True
                     elif ok is False:
-                        status = '<span class="pill pill--risk">mismatch</span>'
+                        status = '<span class="wf-badge wf-badge--del">mismatch</span>'
                     else:
-                        status = '<span class="pill pill--later">not audited</span>'
+                        status = '<span class="wf-badge">not audited</span>'
+                    kind_css = "wf-ev-kind wf-ev-kind--code"
                 else:
-                    status = '<span class="pill pill--later">source not read offline</span>'
+                    status = '<span class="wf-badge">source not read offline</span>'
+                    kind_css = "wf-ev-kind wf-ev-kind--time"
                 total_quotes += 1
                 if verified_here:
                     total_verified += 1
-                blocks.append(f"""
-          <div class="ev">
-            <div class="ev-top">
-              <span class="pill pill--unit">{esc(evidence.get("kind") or "source")}</span>
-              <span class="locator">{esc(_locator(evidence))}</span>
-              <span>confidence {esc(evidence.get("confidence", "—"))}</span>
-              {status}
-            </div>
-            <blockquote class="ev-quote">{esc(evidence.get("quote") or "")}</blockquote>
-          </div>""")
+                blocks.append(f"""<div class="wf-ev">
+  <div class="wf-ev-top">
+    <span class="{kind_css}">{esc(evidence.get("kind") or "source")}</span>
+    <span class="wf-ev-loc">{esc(_locator(evidence))}</span>
+    {status}
+    <span class="wf-ev-conf">{esc(evidence.get("confidence", "—"))}</span>
+  </div>
+  <q>{esc(evidence.get("quote") or "")}</q>
+</div>""")
             if not blocks:
-                blocks.append('<div class="empty">This element has no evidence entry. '
+                blocks.append('<div class="atlas-empty">This element has no evidence entry. '
                               'It is an assertion, not an extraction.</div>')
             confidence = node.get("confidence")
-            band = _conf_band(confidence)
             try:
                 width = round(min(max(float(confidence), 0.0), 1.0) * 100)
             except (TypeError, ValueError):
                 width = 0
-            cards.append(f"""
-        <div class="node-card" id="node-{esc(node.get("id"))}">
-          <div class="hd">
-            <span class="nm">{esc(node.get("name", ""))}</span>
-            <span class="pill pill--later">{esc(CATEGORY_LABEL.get(node.get("type"), node.get("type") or "task"))}</span>
-            <span class="pill pill--unit">{esc(lanes.get(node.get("laneId"), "—"))}</span>
-            <span class="id">{esc(node.get("id"))}</span>
-          </div>
-          <div class="bd">
-            <div class="meter" style="max-width:260px"><i style="width:{width}%"></i></div>
-            <div class="meter-row" style="max-width:260px">
-              <span>confidence {esc(confidence if confidence is not None else "—")} · {esc(band)}</span>
-              <span>{len(entries_for_node)} citation(s)</span>
-            </div>
-            <div style="height:12px"></div>
-            {''.join(blocks)}
-          </div>
-        </div>""")
-        sections.append(f"""
-  <h2 class="sec-h" id="proc-{esc(slug)}">{esc(entry.get("name", ""))}</h2>
-  <p class="muted" style="margin:-6px 0 14px;font-size:12.5px">
-    {len(nodes)} elements · {esc(audit.get("matched", 0))}/{esc(audit.get("checked", 0))} code quotes verified
-    · <a href="canvas.html#proc-{esc(slug)}">back to canvas</a>
-  </p>
-  {''.join(cards)}""")
+            cards.append(f"""<div class="wf-panel atlas-node" id="node-{esc(node.get("id"))}">
+  <div class="wf-panel-head">
+    <span class="nm">{esc(node.get("name", ""))}</span>
+    <span class="right">{esc(CATEGORY_LABEL.get(node.get("type"), node.get("type") or "task"))}
+      · {esc(lanes.get(node.get("laneId"), "—"))} · {esc(node.get("id"))}</span>
+  </div>
+  <div class="wf-panel-body">
+    <div class="wf-meter"><i style="width:{width}%"></i></div>
+    <div class="wf-meter-row"><span>confidence {esc(confidence if confidence is not None else "—")} · {esc(_conf_band(confidence))}</span><span>{len(entries_for_node)} citation(s)</span></div>
+    <div style="height:9px"></div>
+    {''.join(blocks)}
+  </div>
+</div>""")
 
-    if not sections:
-        body = '<div class="empty">No extracted elements, so no provenance to show.</div>'
-    else:
-        body = "".join(sections)
+        sections.append(f"""<div class="atlas-sheethead" id="proc-{esc(slug)}" style="margin-top:6px">
+  <span class="n">{esc(entry.get("name", ""))}</span>
+  <span class="wf-status">{len(nodes)} elements</span>
+  <span class="wf-status wf-status--ok">{esc(audit.get("matched", 0))}/{esc(audit.get("checked", 0))} verified</span>
+  <span class="atlas-sheetlinks"><a href="canvas.html#proc-{esc(slug)}">← Canvas</a></span>
+</div>
+{''.join(cards)}""")
 
-    return _page(
-        project, run, "Evidence and provenance",
-        "evidence.html",
-        "Every flow element, the exact place it came from, the verbatim quote and the confidence "
-        "assigned to it. Code locators are re-opened and compared line by line after extraction.",
-        body,
-        meta=[f"{total_quotes} citations", f"{total_verified} verified",
-              "confidence < 0.70 belongs in candidates[]"],
+    body = "".join(sections) or (
+        '<div class="atlas-empty">No extracted elements, so no provenance to show.</div>')
+
+    inspector = (
+        _base_inspector(project, run, entries, models)
+        + _ins_sec("Coverage by process", "".join(coverage_rows) or '<div class="atlas-sub">No models.</div>')
+        + _ins_sec("Unresolved", "".join(unresolved_items) or '<div class="atlas-sub">Every code quote resolves at its stated location.</div>')
+        + _ins_sec("Method", (
+            '<div class="wf-note">The standalone validator cannot read sources, so it reports '
+            'verbatim as unverified. The agent opens every code locator, normalises whitespace '
+            'and compares the quote to the stated lines. PDF, image and video locators are '
+            'recorded but not re-opened in this build.</div>'
+        ))
     )
+
+    toolbar = _toolbar(
+        "Evidence ledger",
+        f'{total_quotes} citations · {total_verified} verified',
+        f'<span class="wf-status wf-status--ok">{total_verified}/{total_quotes} verified</span>'
+        f'<span class="wf-status">confidence gate 0.70</span>'
+    )
+
+    return _shell(project, run, entries, models, "evidence.html", "Evidence",
+                  toolbar, body, inspector)
 
 
 # --------------------------------------------------------------------------- #
-# 3. Portfolio and value
+# 4. Portfolio and value
 # --------------------------------------------------------------------------- #
 
 def portfolio_page(project: dict, run: dict, entries: list[dict], models: dict) -> str:
@@ -589,8 +946,7 @@ def portfolio_page(project: dict, run: dict, entries: list[dict], models: dict) 
     checked = matched = 0
     for entry in entries:
         process = model_of(entry, models)
-        activities = [n for n in process.get("nodes", [])
-                      if (n.get("type") or "").endswith("Task")] or []
+        activities = [n for n in _nodes(process) if (n.get("type") or "").endswith("Task")]
         effort = len(activities) or int(entry.get("activities") or 0)
         all_activities += effort
         audit = entry.get("audit") or {}
@@ -615,91 +971,124 @@ def portfolio_page(project: dict, run: dict, entries: list[dict], models: dict) 
 
     quantified.sort(key=lambda r: r["priority"], reverse=True)
 
-    coverage = f"{matched}/{checked}" if checked else "—"
-    kpis = f"""
-  <section class="kpirow">
-    <div class="kpi"><div class="v">{len(entries)}</div><div class="k">processes</div></div>
-    <div class="kpi"><div class="v">{len(quantified)}</div><div class="k">quantified outcomes</div></div>
-    <div class="kpi"><div class="v">{all_activities}</div><div class="k">activities</div></div>
-    <div class="kpi"><div class="v">{esc(coverage)}</div><div class="k">quotes verified</div></div>
-  </section>"""
+    kpis = f"""<div class="wf-kpis">
+  <div class="wf-kpi"><div class="v">{len(entries)}</div><div class="k">processes</div></div>
+  <div class="wf-kpi"><div class="v">{len(quantified)}</div><div class="k">quantified outcomes</div></div>
+  <div class="wf-kpi"><div class="v">{all_activities}</div><div class="k">activities</div></div>
+  <div class="wf-kpi"><div class="v">{matched}/{checked}</div><div class="k">quotes verified</div></div>
+</div>"""
 
-    matrix = _matrix(quantified)
+    filters = f"""<div class="wf-filters">
+  <span class="wf-select">Domain: <b>{esc(", ".join(sorted({str(e.get("domain") or "—") for e in entries})) or "—")}</b></span>
+  <span class="wf-select">Lever: <b>{esc(", ".join(sorted({str(l) for e in entries for l in (((model_of(e, models).get("value") or {}).get("lever")) or [])})) or "—")}</b></span>
+  <span class="wf-select">Basis: <b>{esc(", ".join(sorted({str(((model_of(e, models).get("value") or {}).get("outcome") or {}).get("basis") or "—") for e in entries})) or "—")}</b></span>
+  <span class="wf-select">Confidence: <b>≥ 0.70</b></span>
+  <span style="margin-left:auto;font-family:var(--font-mono);font-size:9px;color:var(--muted-2)">
+    formula priority@1.0 · {len(entries)} processes</span>
+</div>"""
+
     rank_rows = "".join(
-        f"<tr><td>{i}</td><td>{esc(r['name'])}<div class='muted' style='font-size:11.5px'>"
-        f"{esc(r['domain'])}</div></td>"
+        f"<tr><td class='atlas-num'>{i}</td>"
+        f"<td><b>{esc(r['name'])}</b><div class='atlas-sub'>{esc(r['domain'])}</div></td>"
         f"<td>{esc(r['outcome'].get('kpi') or '—')}</td>"
-        f"<td class='mono'>{esc(_value_summary({'outcome': r['outcome']})[0])}</td>"
-        f"<td>{r['movement']:.0f}%</td><td>{r['effort']}</td>"
-        f"<td class='score'>{r['priority']:.1f}</td>"
+        f"<td class='atlas-num'>{esc(_value_summary({'outcome': r['outcome']})[0])}</td>"
+        f"<td class='atlas-num'>{r['movement']:.0f}%</td>"
+        f"<td class='atlas-num'>{r['effort']}</td>"
+        f"<td class='atlas-num'><b>{r['priority']:.1f}</b></td>"
         f"<td>{esc(r['outcome'].get('horizon') or '—')}</td>"
-        f"<td><span class='pill pill--later'>{esc(r['outcome'].get('basis') or '—')}</span></td></tr>"
+        f"<td><span class='wf-badge wf-badge--mod'>{esc(r['outcome'].get('basis') or '—')}</span></td></tr>"
         for i, r in enumerate(quantified, start=1)
-    ) or '<tr><td colspan="9" class="muted">No process states a baseline and a target.</td></tr>'
+    ) or '<tr><td colspan="9" class="atlas-sub">No process states a baseline and a target.</td></tr>'
 
     unquantified_rows = "".join(
         f"<tr><td>{esc(r['name'])}</td><td>{esc(r['domain'])}</td>"
         f"<td>{esc(', '.join(r['lever'] or ['—']))}</td>"
-        f"<td class='muted'>{esc(((r['outcome'].get('statement') or 'No quantified outcome')))}</td></tr>"
+        f"<td class='atlas-sub'>{esc(((r['outcome'].get('statement') or 'No quantified outcome')))}</td></tr>"
         for r in unquantified
-    ) or '<tr><td colspan="4" class="muted">Nothing to list — every extracted process is quantified.</td></tr>'
+    ) or '<tr><td colspan="4" class="atlas-sub">Nothing to list — every extracted process is quantified.</td></tr>'
 
-    body = kpis + f"""
-  <div class="panel">
-    <h3>Priority matrix</h3>
-    <div class="sub">Quantified movement against manual effort. Bubble = process, label = name.
-      Priority in the table below is movement ÷ activities, so a small process with a large
-      movement ranks first. It is a triage heuristic, not a financial model.</div>
-    <div class="matrixwrap">{matrix}</div>
-    <div class="legend">
-      <span><i style="background:#0e7c7b"></i>accepted process</span>
-      <span><i style="background:#a96a12"></i>partial process</span>
+    matrix_panel = f"""<div class="wf-panel">
+  <div class="wf-panel-head">Priority matrix
+    <span class="right">value vs. effort · bubble = process</span></div>
+  <div class="wf-panel-body">{_matrix(quantified)}
+    <div class="wf-diff-legend" style="margin-top:8px">
+      <span><span style="color:#0e7c7b">●</span> accepted</span>
+      <span><span style="color:#a96a12">●</span> partial</span>
       <span>movement = |target − baseline| ÷ baseline</span>
-      <span>effort = task count in the CPM</span>
+      <span>effort = task count</span>
     </div>
   </div>
+</div>"""
 
-  <div class="panel">
-    <h3>Ranked by priority</h3>
-    <div class="sub">Only processes with both a baseline and a target can be ranked.</div>
-    <div class="tablewrap">
-      <table class="tbl">
-        <thead><tr><th>#</th><th>Process</th><th>Metric</th><th>Baseline → target</th>
-        <th>Movement</th><th>Effort</th><th>Priority</th><th>Horizon</th><th>Basis</th></tr></thead>
-        <tbody>{rank_rows}</tbody>
-      </table>
+    method_panel = f"""<div class="wf-panel">
+  <div class="wf-panel-head">Method</div>
+  <div class="wf-panel-body">
+    <div class="atlas-sub" style="line-height:1.8;margin-bottom:8px">
+      Priority = movement ÷ activities. It ranks where to look first; it is not a
+      financial model and it never fills a missing number.
     </div>
+    {_kv([
+        ("Quantified", f'<span class="atlas-num">{len(quantified)}</span>'),
+        ("Unquantified", f'<span class="atlas-num">{len(unquantified)}</span>'),
+        ("Basis", esc(", ".join(sorted({str(r["outcome"].get("basis") or "—") for r in quantified})) or "—")),
+        ("Coverage", f'<span class="atlas-num">{matched}/{checked}</span>'),
+    ])}
   </div>
+</div>"""
 
-  <div class="panel">
-    <h3>Unquantified</h3>
-    <div class="sub">A process can be real and still have no stated outcome. These are listed rather
-      than given an invented number.</div>
-    <div class="tablewrap">
-      <table class="tbl">
-        <thead><tr><th>Process</th><th>Domain</th><th>Lever</th><th>Stated outcome</th></tr></thead>
-        <tbody>{unquantified_rows}</tbody>
-      </table>
-    </div>
-  </div>"""
+    ranked_panel = f"""<div class="wf-panel" style="margin-bottom:12px">
+  <div class="wf-panel-head">Ranked by priority <span class="right">movement ÷ effort</span></div>
+  <div class="atlas-tablewrap">
+    <table class="wf-table">
+      <thead><tr><th>#</th><th>Process</th><th>Metric</th><th>Baseline → target</th><th>Movement</th><th>Effort</th><th>Priority</th><th>Horizon</th><th>Basis</th></tr></thead>
+      <tbody>{rank_rows}</tbody>
+    </table>
+  </div>
+</div>"""
 
-    return _page(
-        project, run, "Portfolio and value",
-        "portfolio.html",
-        "What each process is expected to change, by how much, over what horizon, and on what basis. "
-        "Unquantified processes are named, not estimated.",
-        body,
-        meta=[f"{len(quantified)} quantified", f"{len(unquantified)} unquantified",
-              f"basis: {', '.join(sorted({str(r['outcome'].get('basis') or '—') for r in quantified})) or '—'}"],
+    unquantified_panel = f"""<div class="wf-panel">
+  <div class="wf-panel-head">Unquantified <span class="right">named, not estimated</span></div>
+  <div class="atlas-tablewrap">
+    <table class="wf-table">
+      <thead><tr><th>Process</th><th>Domain</th><th>Lever</th><th>Stated outcome</th></tr></thead>
+      <tbody>{unquantified_rows}</tbody>
+    </table>
+  </div>
+</div>"""
+
+    body = filters + kpis + f'<div class="atlas-cols">{matrix_panel}{method_panel}</div>' + ranked_panel + unquantified_panel
+
+    inspector = (
+        _base_inspector(project, run, entries, models)
+        + _ins_sec("Assumptions", (
+            '<div class="wf-note">Baselines and targets come from the extraction '
+            'or the configuration, with the basis recorded per process. Unquantified '
+            'processes stay unquantified.</div>'
+        ))
+        + _ins_sec("Levers", (
+            '<div class="atlas-sub">'
+            + esc(", ".join(sorted({str(l) for e in entries for l in (((model_of(e, models).get("value") or {}).get("lever")) or [])})) or "—")
+            + '</div>'
+        ))
     )
+
+    toolbar = _toolbar(
+        "Portfolio value",
+        f'{len(quantified)} quantified · {len(unquantified)} unquantified',
+        f'<span class="wf-status wf-status--ok">{len(quantified)} ranked</span>'
+        f'<span class="wf-status">basis: {esc(", ".join(sorted({str(r["outcome"].get("basis") or "—") for r in quantified})) or "—")}</span>'
+    )
+
+    return _shell(project, run, entries, models, "portfolio.html", "Value",
+                  toolbar, body, inspector)
 
 
 def _matrix(rows: list[dict]) -> str:
     if not rows:
-        return ('<div class="empty">No process has both a baseline and a target, so no matrix can be plotted. '
-                'Configure a value outcome to populate this view.</div>')
-    width, height = 620, 330
-    left, top, plot_w, plot_h = 84, 30, 500, 244
+        return ('<div class="atlas-empty">No process has both a baseline and a target, so no matrix '
+                'can be plotted. Configure a value outcome to populate this view.</div>')
+    width, height = 560, 300
+    left, top, plot_w, plot_h = 76, 24, 452, 224
     x_max = max(5, max(r["effort"] for r in rows))
     y_max = max(20.0, math.ceil(max(r["movement"] for r in rows) / 10.0) * 10)
 
@@ -743,16 +1132,15 @@ def _matrix(rows: list[dict]) -> str:
             f'<text x="{x}" y="{y}" font-size="8" fill="#9ab0c2" text-anchor="{anchor}" '
             f'font-family="ui-monospace, monospace">{label}</text>'
         )
-    # axes
     parts.append(f'<line x1="{left}" y1="{top + plot_h}" x2="{left + plot_w}" y2="{top + plot_h}" stroke="#b9cfe2"/>')
     parts.append(f'<line x1="{left}" y1="{top}" x2="{left}" y2="{top + plot_h}" stroke="#b9cfe2"/>')
     parts.append(
-        f'<text x="{left + plot_w / 2:.0f}" y="{top + plot_h + 30}" font-size="9" fill="#5d7488" '
+        f'<text x="{left + plot_w / 2:.0f}" y="{top + plot_h + 28}" font-size="9" fill="#5d7488" '
         f'text-anchor="middle">manual effort → tasks in the process</text>'
     )
     parts.append(
-        f'<text x="16" y="{top + plot_h / 2:.0f}" font-size="9" fill="#5d7488" text-anchor="middle" '
-        f'transform="rotate(-90 16 {top + plot_h / 2:.0f})">quantified movement → %</text>'
+        f'<text x="14" y="{top + plot_h / 2:.0f}" font-size="9" fill="#5d7488" text-anchor="middle" '
+        f'transform="rotate(-90 14 {top + plot_h / 2:.0f})">quantified movement → %</text>'
     )
     for row in rows:
         x, y = px(row["effort"]), py(row["movement"])
@@ -771,7 +1159,7 @@ def _matrix(rows: list[dict]) -> str:
 
 
 # --------------------------------------------------------------------------- #
-# 4. Review queue and version diff
+# 5. Review queue and version diff
 # --------------------------------------------------------------------------- #
 
 def review_page(project: dict, run: dict, entries: list[dict], models: dict) -> str:
@@ -797,44 +1185,43 @@ def review_page(project: dict, run: dict, entries: list[dict], models: dict) -> 
     queue_cards = []
     for item in queue:
         entry = item["entry"]
-        pill, label = render.KIND_PILL.get(entry.get("verdict"), ("pill--later", str(entry.get("verdict"))))
         findings = "".join(
-            f'<li><span class="pill pill--warn">{esc(f.get("code", ""))}</span> '
-            f'{esc(f.get("message", ""))} <span class="muted">→ {esc(f.get("remediation") or "")}</span></li>'
+            f'<li><span class="wf-badge wf-badge--mod">{esc(f.get("code", ""))}</span> '
+            f'{esc(f.get("message", ""))} <span class="atlas-sub">→ {esc(f.get("remediation") or "")}</span></li>'
             for f in item["findings"]
         )
         unresolved = "".join(
             f'<li><code>{esc(u.get("path"))}:{esc(u.get("startLine"))}</code> '
-            f'<span class="muted">{esc(u.get("reason", ""))}</span></li>'
+            f'<span class="atlas-sub">{esc(u.get("reason", ""))}</span></li>'
             for u in item["unresolved"]
         )
-        links = f'<a href="{esc(entry.get("report"))}">validation.json</a>'
+        links = f'<a class="atlas-links" href="{esc(entry.get("report"))}">validation.json</a>'
         if entry.get("extraction"):
-            links += f' · <a href="{esc(entry["extraction"])}">extraction.json</a>'
+            links += f' · <a class="atlas-links" href="{esc(entry["extraction"])}">extraction.json</a>'
         if entry.get("md"):
-            links += f' · <a href="{esc(entry["md"])}">Markdown</a>'
+            links += f' · <a class="atlas-links" href="{esc(entry["md"])}">Markdown</a>'
         finding_block = (
-            '<ul style="margin:0 0 10px;padding-left:18px;font-size:12.5px;line-height:1.8">'
-            + findings + "</ul>"
+            '<ul style="margin:6px 0 8px;padding-left:18px;line-height:1.8">' + findings + "</ul>"
         ) if findings else ""
         unresolved_block = (
-            '<div class="sub" style="margin:10px 0 4px">Unresolved quotes</div>'
-            '<ul style="margin:0;padding-left:18px;font-size:12px;line-height:1.8">'
-            + unresolved + "</ul>"
+            '<div class="wf-panel-head" style="border:0;padding:6px 0 2px">Unresolved quotes</div>'
+            '<ul style="margin:0;padding-left:18px;line-height:1.8">' + unresolved + "</ul>"
         ) if unresolved else ""
-        queue_cards.append(f"""
-  <div class="panel">
-    <h3>{esc(entry.get("name", ""))} <span class="pill {pill}">{esc(label)}</span></h3>
-    <div class="sub">{' · '.join(item['reasons'])} · {links}</div>
-    {finding_block}
-    {unresolved_block}
-  </div>""")
+        queue_cards.append(f"""<div class="wf-panel" style="margin-bottom:10px">
+  <div class="wf-panel-head">{esc(entry.get("name", ""))} {_verdict_badge(entry.get("verdict", ""))}
+    <span class="right">{' · '.join(item['reasons'])}</span></div>
+  <div class="wf-panel-body">
+    {finding_block}{unresolved_block}
+    <div class="atlas-sub">{links}</div>
+  </div>
+</div>""")
 
     if not queue_cards:
-        queue_cards.append(
-            '<div class="panel"><h3>Queue empty</h3><div class="sub">Every extracted process passed '
-            'both the identity and the compliance gate, and every quote resolved at its stated location.</div></div>'
-        )
+        queue_cards.append("""<div class="wf-panel" style="margin-bottom:10px">
+  <div class="wf-panel-head">Queue empty</div>
+  <div class="wf-panel-body atlas-sub">Every extracted process passed both the identity and the
+  compliance gate, and every quote resolved at its stated location.</div>
+</div>""")
 
     diffs = []
     first_run = []
@@ -844,81 +1231,102 @@ def review_page(project: dict, run: dict, entries: list[dict], models: dict) -> 
             if entry.get("cpm"):
                 first_run.append(esc(entry.get("name", "")))
             continue
-        added = "".join(f'<li class="add">+ {esc(n)}</li>' for n in diff.get("added", []))
-        removed = "".join(f'<li class="del">− {esc(n)}</li>' for n in diff.get("removed", []))
+        added = "".join(f'<li><span class="wf-badge wf-badge--add">added</span> {esc(n)}</li>'
+                        for n in diff.get("added", []))
+        removed = "".join(f'<li><span class="wf-badge wf-badge--del">removed</span> {esc(n)}</li>'
+                          for n in diff.get("removed", []))
         renamed = "".join(
-            f'<li class="mod">~ {esc(r.get("from"))} → {esc(r.get("to"))}</li>'
+            f'<li><span class="wf-badge wf-badge--mod">renamed</span> '
+            f'{esc(r.get("from"))} → {esc(r.get("to"))}</li>'
             for r in diff.get("renamed", [])
         )
         changes = "".join(
-            f'<li>{esc(c.get("label"))}: <span class="mono">{esc(c.get("from"))} → {esc(c.get("to"))}</span></li>'
+            f'<li>{esc(c.get("label"))}: <span class="atlas-num">{esc(c.get("from"))} → {esc(c.get("to"))}</span></li>'
             for c in diff.get("scope", [])
-        )
-        verdict = diff.get("verdict") or {}
-        verdict_line = (
-            f'<span class="pill pill--unit">verdict {esc(verdict.get("from"))} → {esc(verdict.get("to"))}</span>'
-            if verdict.get("from") and verdict.get("from") != verdict.get("to") else ""
         )
         edge_total = int(diff.get("edgeAdded") or 0) + int(diff.get("edgeRemoved") or 0)
         edge_line = (
-            f'<li>Sequence flows: <span class="add">+{int(diff.get("edgeAdded") or 0)}</span> '
-            f'<span class="del">−{int(diff.get("edgeRemoved") or 0)}</span></li>'
+            f'<li>Sequence flows: <span class="atlas-ok">+{int(diff.get("edgeAdded") or 0)}</span> '
+            f'<span class="atlas-risk">−{int(diff.get("edgeRemoved") or 0)}</span></li>'
         ) if edge_total else ""
-        none = '<li class="muted">No node additions or removals.</li>'
+        verdict = diff.get("verdict") or {}
+        verdict_line = (
+            f'<span class="wf-badge wf-badge--mod">verdict {esc(verdict.get("from"))} → {esc(verdict.get("to"))}</span>'
+            if verdict.get("from") and verdict.get("from") != verdict.get("to") else ""
+        )
+        none = '<li class="atlas-sub">No node additions or removals.</li>'
         scope_block = (
-            '<div class="sub" style="margin:12px 0 4px">Scope</div>'
-            '<ul style="margin:0;padding-left:18px;font-size:12.5px;line-height:1.9">'
-            + changes + "</ul>"
+            '<div class="wf-panel-head" style="border:0;padding:8px 0 2px">Scope</div>'
+            '<ul style="margin:0;padding-left:18px;line-height:1.9">' + changes + "</ul>"
         ) if changes else ""
-        diffs.append(f"""
-  <div class="panel">
-    <h3>{esc(entry.get("name", ""))} <span class="pill pill--later">{diff.get("changes", 0)} change(s)</span> {verdict_line}</h3>
-    <div class="sub">Baseline from {esc(diff.get("baselineAt") or "the previous run")} ·
-      nodes {esc(diff.get("nodeCount", {}).get("from"))} → {esc(diff.get("nodeCount", {}).get("to"))} ·
-      edges {esc(diff.get("edgeCount", {}).get("from"))} → {esc(diff.get("edgeCount", {}).get("to"))}</div>
-    <ul style="margin:0;padding-left:18px;font-size:12.5px;line-height:1.9">
+        diffs.append(f"""<div class="wf-panel" style="margin-bottom:10px">
+  <div class="wf-panel-head">{esc(entry.get("name", ""))}
+    <span class="wf-status">{diff.get("changes", 0)} change(s)</span> {verdict_line}
+    <span class="right">baseline {esc(diff.get("baselineAt") or "previous run")}</span></div>
+  <div class="wf-panel-body">
+    <div class="atlas-sub" style="margin-bottom:6px">nodes {esc(diff.get("nodeCount", {}).get("from"))} →
+      {esc(diff.get("nodeCount", {}).get("to"))} · edges {esc(diff.get("edgeCount", {}).get("from"))} →
+      {esc(diff.get("edgeCount", {}).get("to"))}</div>
+    <ul style="margin:0;padding-left:0;list-style:none;line-height:1.9">
       {added or removed or none}
       {renamed}
       {edge_line}
     </ul>
     {scope_block}
-  </div>""")
+  </div>
+</div>""")
 
     if not diffs:
-        diffs.append(
-            '<div class="panel"><h3>No baseline</h3><div class="sub">This run wrote the first CPM for '
-            + (", ".join(first_run) or "every process")
-            + '. A second run against the same sources produces a node-level diff here.</div></div>'
-        )
+        diffs.append(f"""<div class="wf-panel">
+  <div class="wf-panel-head">No baseline</div>
+  <div class="wf-panel-body atlas-sub">This run wrote the first CPM for
+  {", ".join(first_run) or "every process"}. A second run against the same sources
+  produces a node-level diff here.</div>
+</div>""")
 
     clean_list = "".join(f"<li>{esc(item['entry'].get('name', ''))}</li>" for item in clean)
-    body = f"""
-  <div class="panel" style="background:var(--blue-50);border-color:var(--blue-100);font-size:12.5px;color:var(--blue-800)">
-    This page is the read-only review surface. Accept, edit and dispute are product actions, specified in
-    the wireframes; an extraction run can only surface what needs a decision and what changed since the
-    last run. Approvals belong to the review workflow, not to the extractor.
+    body = f"""<div class="wf-panel" style="margin-bottom:12px">
+  <div class="wf-panel-head">Review queue <span class="right">{len(queue)} item(s)</span></div>
+  <div class="wf-panel-body">{''.join(queue_cards)}</div>
+</div>
+
+<div class="wf-panel" style="margin-bottom:12px">
+  <div class="wf-panel-head">Clean <span class="right">passed identity, compliance and evidence</span></div>
+  <div class="wf-panel-body">
+    <ul style="margin:0;padding-left:18px;line-height:1.9">{clean_list or '<li class="atlas-sub">No processes in this bucket.</li>'}</ul>
   </div>
+</div>
 
-  <h2 class="sec-h" style="margin-top:10px">Review queue <span class="pill pill--warn">{len(queue)}</span></h2>
-  {''.join(queue_cards)}
+<div class="wf-panel">
+  <div class="wf-panel-head">Version diff <span class="right">current CPM vs. previous run</span></div>
+  <div class="wf-panel-body">{''.join(diffs)}</div>
+</div>"""
 
-  <h2 class="sec-h">Clean <span class="pill pill--ok">{len(clean)}</span></h2>
-  <div class="panel">
-    <div class="sub" style="margin-bottom:0">Passed identity and compliance with no unresolved evidence.</div>
-    <ul style="margin:10px 0 0;padding-left:18px;font-size:12.5px;line-height:1.8">{clean_list or '<li class="muted">No processes in this bucket.</li>'}</ul>
-  </div>
-
-  <h2 class="sec-h">Version diff</h2>
-  {''.join(diffs)}"""
-
-    return _page(
-        project, run, "Review queue",
-        "review.html",
-        "What the validator did not accept, which quotes did not resolve, and what changed since the "
-        "previous extraction of the same source.",
-        body,
-        meta=[f"{len(queue)} to review", f"{len(clean)} clean", f"run {esc(run.get('generatedAt', ''))}"],
+    inspector = (
+        _base_inspector(project, run, entries, models)
+        + _ins_sec("Queue", _kv([
+            ("To review", f'<span class="atlas-num">{len(queue)}</span>'),
+            ("Clean", f'<span class="atlas-num">{len(clean)}</span>'),
+            ("Findings", f'<span class="atlas-num">{sum(len(i["findings"]) for i in queue)}</span>'),
+            ("Unresolved", f'<span class="atlas-num">{sum(len(i["unresolved"]) for i in queue)}</span>'),
+        ]))
+        + _ins_sec("Review policy", (
+            '<div class="wf-note">This surface is read-only. Accept, edit and dispute are '
+            'product actions specified in the wireframes; an extraction run can only surface '
+            'what needs a decision and what changed. Approvals belong to the review workflow.</div>'
+        ))
     )
+
+    toolbar = _toolbar(
+        "Review",
+        f'{len(queue)} to review · {len(clean)} clean',
+        f'<span class="wf-status wf-status--draft">{len(queue)} queued</span>'
+        f'<span class="wf-status wf-status--ok">{len(clean)} clean</span>'
+        f'<span class="wf-status">{esc(run.get("generatedAt", ""))}</span>'
+    )
+
+    return _shell(project, run, entries, models, "review.html", "Review",
+                  toolbar, body, inspector)
 
 
 # --------------------------------------------------------------------------- #
@@ -926,10 +1334,11 @@ def review_page(project: dict, run: dict, entries: list[dict], models: dict) -> 
 # --------------------------------------------------------------------------- #
 
 def write_all(project_dir: Path, manifest: dict, models: dict) -> list[Path]:
-    """Write the four generated views next to the dashboard."""
+    """Write the overview and the four generated views next to each other."""
     project = manifest.get("project", {})
     entries = manifest.get("processes", [])
     pages = {
+        "index.html": overview_page(project, manifest, entries, models),
         "canvas.html": canvas_page(project, manifest, entries, models),
         "evidence.html": evidence_page(project, manifest, entries, models),
         "portfolio.html": portfolio_page(project, manifest, entries, models),

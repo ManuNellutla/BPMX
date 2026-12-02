@@ -153,7 +153,7 @@ Output per project:
 
 ```
 atlas-out/<projectId>/
-  index.html                  dashboard: verdicts, scores, outcomes, quote verification
+  index.html                  overview workspace: verdicts, outcomes, run manifest
   canvas.html                 BPMN canvas: lanes, flows, evidence counts, confidence, heat
   evidence.html               provenance ledger: locator, quote, verification per element
   portfolio.html              value matrix, priority ranking, unquantified list
@@ -169,11 +169,12 @@ atlas-out/<projectId>/
     validation.json           gate report, metrics, findings, evidence audit
 ```
 
-The four view pages are generated from the CPM and the validation report — not from the design wireframes. They are
-static HTML with inline SVG, with no JavaScript and no network calls. `canvas.html` uses the same layout function as
-the BPMN DI export, so the page and the file cannot drift. `review.html` diffs the new CPM against the `cpm.json`
-already in the output folder: a first run has no baseline, a repeat run reports zero changes, and an edited model
-reports added, removed and renamed nodes along with edge and scope changes.
+All five pages use the wireframe app shell: top bar, workspace rail, toolbar, content surface and inspector. They are
+generated from the CPM and the validation report — not from the design mockups — and are static HTML with inline SVG,
+no JavaScript and no network calls. `canvas.html` uses the same layout function as the BPMN DI export, so the page and
+the file cannot drift. `review.html` diffs the new CPM against the `cpm.json` already in the output folder: a first run
+has no baseline, a repeat run reports zero changes, and an edited model reports added, removed and renamed nodes along
+with edge and scope changes.
 
 The agent detects route handlers, Python decorators, queue consumers, cron jobs and exported functions. It maps each
 signal to a verb–object activity, a lane from path rules, a code locator and a verbatim quote. Decisions and business
@@ -258,7 +259,7 @@ and documented in [`designs/prompts/validator.md`](designs/prompts/validator.md)
 
 The standalone validator reads no source files, so it reports `verbatim: unverified offline`. The agent closes that
 gap: it opens every `path` + `startLine` locator, compares the quote, and reports `matched/checked` in
-`validation.json` and on the dashboard.
+`validation.json` and on the overview page.
 
 ---
 
@@ -307,7 +308,7 @@ All wireframes are static HTML/CSS/SVG. Controls are intentionally non-interacti
 
 ## The canonical artefact
 
-The CPM is the single source of truth. BPMN, Markdown, dashboards, tables and canvases are projections; none of them
+The CPM is the single source of truth. BPMN, Markdown, workspace views, tables and canvases are projections; none of them
 is reconstructed back into the model.
 
 ```json
@@ -383,7 +384,7 @@ rendering of the four views and abstention on a repository with no process signa
 | Evidence audit against source files | Implemented |
 | BPMN 2.0 export with DI | Implemented |
 | Markdown documentation and HTML report | Implemented |
-| Canvas, evidence, value and review pages | Implemented, static HTML/SVG |
+| Canvas, evidence, value and review pages | Implemented, wireframe shell, static HTML/SVG |
 | Node-level version diff between runs | Implemented |
 | Offline heuristic provider | Implemented |
 | Anthropic and OpenAI providers | Implemented, require API key |
@@ -411,7 +412,7 @@ BPMX/
 │   ├── prompting.py              system prompt and focused source bundle
 │   ├── providers.py              heuristic, Anthropic, OpenAI
 │   ├── validation.py             validator bridge and evidence audit
-│   ├── render.py                 BPMN, Markdown, dashboard
+│   ├── render.py                 BPMN and Markdown projections
 │   ├── views.py                  canvas, evidence, portfolio and review pages
 │   ├── selftest.py               20 end-to-end checks
 │   ├── README.md                 agent reference

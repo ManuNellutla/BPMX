@@ -6,7 +6,7 @@ Markdown and an HTML report.
 
 ```
 repository → file selection → code signals → process boundaries → extraction
-           → validation gate → evidence audit → CPM JSON → BPMN · Markdown · dashboard
+           → validation gate → evidence audit → CPM JSON → BPMN · Markdown · views
 ```
 
 The agent is the runtime counterpart to the specification set in `../designs/`. It does not duplicate the rules:
@@ -191,7 +191,7 @@ failure never produces a model file: the target is reported as an error and the 
 ```
 atlas-out/
   <projectId>/
-    index.html                  dashboard: verdicts, scores, quote verification
+    index.html                  overview workspace: verdicts, outcomes, run manifest
     canvas.html                 BPMN canvas: lanes, flows, evidence counts, confidence, heat
     evidence.html               provenance ledger: locator, quote, verification per element
     portfolio.html              value matrix, priority ranking, unquantified list
@@ -210,10 +210,12 @@ atlas-out/
 ```
 
 `cpm.json` is written before any projection. A process that fails the identity gate is never exported to BPMN;
-it still gets `extraction.json`, `validation.json` and a dashboard row explaining why.
+it still gets `extraction.json`, `validation.json` and an overview row explaining why.
 
-The four view pages are rendered from the CPM and the validation report, not from the wireframes. They are static
-HTML with inline SVG — no JavaScript and no network calls — and every link between them is a relative file link:
+All five pages use the wireframe app shell — top bar, workspace rail, toolbar, content surface and inspector — with
+`assets/view.css`, a copy of `designs/wireframes/wf.css`. Content is rendered from the CPM and the validation report,
+not from the mockups. They are static HTML with inline SVG — no JavaScript and no network calls — and every link
+between them is a relative file link:
 
 | Page | Source of truth | What it shows |
 | --- | --- | --- |
@@ -241,7 +243,7 @@ Three gates run in order:
 | --- | --- | --- |
 | Shape | JSON parses, envelope has `process`, `processes` or a bare CPM | target error, run continues |
 | Identity + compliance | `designs/prompts/validate_extraction.py` | `partial_process` or `not_a_process` |
-| Evidence | Each code locator is opened and the quote compared to the line | recorded in `validation.json`; quote counts on the dashboard |
+| Evidence | Each code locator is opened and the quote compared to the line | recorded in `validation.json`; quote counts on the overview page |
 
 Identity asks whether the payload is a process at all: ≥ 2 activities, ordering, a start-to-end path, an actor per
 activity, a process name. Compliance asks whether the process is complete: exactly one start, an end, lanes, trigger,
@@ -249,7 +251,7 @@ outcome, evidence, one scope. A real sequence with a naming or lane defect is pa
 
 The evidence audit is the one check the standalone validator cannot do. It resolves `path`, `startLine` and
 `endLine` inside the repository, normalises whitespace, and reports `matched/checked`. A quote that is not present
-at the stated location appears in the dashboard and in `validation.json` → `evidenceAudit.unresolved`.
+at the stated location appears on the evidence page and in `validation.json` → `evidenceAudit.unresolved`.
 
 ---
 
@@ -323,7 +325,7 @@ BPM/agent/
   prompting.py        system prompt and focused source bundle
   providers.py        heuristic, Anthropic, OpenAI
   validation.py       validator bridge and evidence audit
-  render.py           BPMN, Markdown, dashboard
+  render.py           BPMN and Markdown projections
   views.py            canvas, evidence, portfolio and review pages
   selftest.py         20 end-to-end checks
   examples/

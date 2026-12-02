@@ -362,7 +362,6 @@ def run(repo: Path, out: Path, config_path: Path | None = None, provider_name: s
         ],
     }
     (project_dir / "portfolio.json").write_text(json.dumps(portfolio, indent=2) + "\n", encoding="utf-8")
-    (project_dir / "index.html").write_text(render.dashboard(manifest), encoding="utf-8")
     views.write_all(project_dir, manifest, models)
 
     if not quiet:
