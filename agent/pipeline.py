@@ -17,6 +17,7 @@ from pathlib import Path
 import render
 import sources
 import validation
+import views
 from config import Settings, Target, discover_targets, load_config, slugify
 from providers import ProviderError, make_provider
 
@@ -50,12 +51,76 @@ def _envelopes(result, target: Target) -> list[dict]:
     return [envelope]
 
 
+def _read_json(path: Path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _diff(previous, current: dict, previous_report) -> dict:
+    """Node-level diff against the CPM written by an earlier run, if any."""
+    if not isinstance(previous, dict):
+        return {"available": False}
+
+    def node_map(doc: dict) -> dict:
+        return {n.get("id"): n for n in doc.get("nodes", []) if isinstance(n, dict) and n.get("id")}
+
+    before, after = node_map(previous), node_map(current)
+    added = [n.get("name") for i, n in after.items() if i not in before]
+    removed = [n.get("name") for i, n in before.items() if i not in after]
+    renamed = [
+        {"from": before[i].get("name"), "to": after[i].get("name")}
+        for i in after
+        if i in before and before[i].get("name") != after[i].get("name")
+    ]
+
+    def edge_set(doc: dict) -> set:
+        return {(e.get("from"), e.get("to")) for e in doc.get("edges", []) if isinstance(e, dict)}
+
+    edges_before, edges_after = edge_set(previous), edge_set(current)
+    edge_added = len(edges_after - edges_before)
+    edge_removed = len(edges_before - edges_after)
+
+    scope = []
+    for key, label in (("trigger", "Trigger"), ("outcome", "Outcome")):
+        old = (previous.get("scope") or {}).get(key)
+        new = (current.get("scope") or {}).get(key)
+        if old != new:
+            scope.append({"label": label, "from": old or "—", "to": new or "—"})
+
+    old_report = (previous_report or {}).get("report") or {}
+    verdict = {"from": old_report.get("verdict"), "to": None}
+
+    return {
+        "available": True,
+        "baselineAt": ((previous_report or {}).get("run") or {}).get("generatedAt")
+                      or previous.get("generatedAt"),
+        "nodeCount": {"from": len(before), "to": len(after)},
+        "edgeCount": {"from": len(edges_before), "to": len(edges_after)},
+        "added": added,
+        "removed": removed,
+        "renamed": renamed,
+        "edgeAdded": edge_added,
+        "edgeRemoved": edge_removed,
+        "scope": scope,
+        "verdict": verdict,
+        "changes": len(added) + len(removed) + len(renamed) + edge_added + edge_removed + len(scope),
+    }
+
+
 def _write_process(out_dir: Path, process: dict, envelope: dict, report: dict,
                    audit: dict, meta: dict, repo: Path, raw: str = "") -> dict:
     folder = out_dir / "processes" / slugify(process.get("name") or process.get("id") or "process")
     folder.mkdir(parents=True, exist_ok=True)
 
+    previous = _read_json(folder / "cpm.json")
+    previous_report = _read_json(folder / "validation.json")
+    diff = _diff(previous, process, previous_report)
+    diff["verdict"]["to"] = report.get("verdict")
+
     (folder / "cpm.json").write_text(json.dumps(process, indent=2) + "\n", encoding="utf-8")
+    (folder / "diff.json").write_text(json.dumps(diff, indent=2) + "\n", encoding="utf-8")
     (folder / "extraction.json").write_text(json.dumps(envelope, indent=2) + "\n", encoding="utf-8")
     if raw:
         (folder / "extraction.raw").write_text(raw, encoding="utf-8")
@@ -85,6 +150,8 @@ def _write_process(out_dir: Path, process: dict, envelope: dict, report: dict,
         "bpmn": f"processes/{folder.name}/process.bpmn" if bpmn_written else "",
         "cpm": f"processes/{folder.name}/cpm.json",
         "report": f"processes/{folder.name}/validation.json",
+        "diffPath": f"processes/{folder.name}/diff.json",
+        "diff": diff,
         "audit": audit,
         "findings": report.get("findings", []),
         "value": process.get("value"),
@@ -180,6 +247,7 @@ def run(repo: Path, out: Path, config_path: Path | None = None, provider_name: s
         print("")
 
     entries: list[dict] = []
+    models: dict[str, dict] = {}
     errors: list[dict] = []
     prompt_version = "heuristic@1.0.0"
 
@@ -241,6 +309,7 @@ def run(repo: Path, out: Path, config_path: Path | None = None, provider_name: s
             if isinstance(process, dict):
                 audit = validation.audit_evidence(process, repo)
                 entry = _write_process(project_dir, process, envelope, report, audit, meta, repo, result.raw)
+                models[entry["id"] or entry["name"]] = process
             else:
                 name = target.name if index == 0 else f"{target.name} {index + 1}"
                 entry = _write_abstention(project_dir, envelope, report, meta, name)
@@ -294,6 +363,7 @@ def run(repo: Path, out: Path, config_path: Path | None = None, provider_name: s
     }
     (project_dir / "portfolio.json").write_text(json.dumps(portfolio, indent=2) + "\n", encoding="utf-8")
     (project_dir / "index.html").write_text(render.dashboard(manifest), encoding="utf-8")
+    views.write_all(project_dir, manifest, models)
 
     if not quiet:
         print("")
@@ -301,6 +371,7 @@ def run(repo: Path, out: Path, config_path: Path | None = None, provider_name: s
         print(f"{counts['business_process']} accepted · {counts['partial_process']} partial · "
               f"{counts['not_a_process']} rejected · {counts['error']} error(s)")
         print(f"Dashboard: {project_dir / 'index.html'}")
+        print(f"Views:     canvas.html · evidence.html · portfolio.html · review.html")
 
     if counts["business_process"] == len(entries) and not errors and entries:
         return 0

@@ -40,6 +40,12 @@ python3 atlas.py run examples/orders-service
 
 # open the report
 xdg-open atlas-out/prj_orders_platform/index.html
+
+# the four generated views
+xdg-open atlas-out/prj_orders_platform/canvas.html      # BPMN canvas
+xdg-open atlas-out/prj_orders_platform/evidence.html    # provenance ledger
+xdg-open atlas-out/prj_orders_platform/portfolio.html   # value and priority
+xdg-open atlas-out/prj_orders_platform/review.html      # queue and version diff
 ```
 
 Expected result: two processes, both `business_process`, 5 and 3 activities, every quote verified.
@@ -186,12 +192,17 @@ failure never produces a model file: the target is reported as an error and the 
 atlas-out/
   <projectId>/
     index.html                  dashboard: verdicts, scores, quote verification
+    canvas.html                 BPMN canvas: lanes, flows, evidence counts, confidence, heat
+    evidence.html               provenance ledger: locator, quote, verification per element
+    portfolio.html              value matrix, priority ranking, unquantified list
+    review.html                 review queue, findings, unresolved quotes, version diff
     run.json                    manifest: files, signals, providers, findings, errors
     portfolio.json              value and scope per process
     assets/styles.css
     processes/
       invoice_to_cash/
         cpm.json                canonical model (the artefact)
+        diff.json               node-level diff against the previous run, if any
         process.bpmn            BPMN 2.0 projection with DI layout and atlas: evidence
         process.md              scope, actors, steps, decisions, value, evidence, validation
         extraction.json         the envelope returned by the provider
@@ -200,6 +211,21 @@ atlas-out/
 
 `cpm.json` is written before any projection. A process that fails the identity gate is never exported to BPMN;
 it still gets `extraction.json`, `validation.json` and a dashboard row explaining why.
+
+The four view pages are rendered from the CPM and the validation report, not from the wireframes. They are static
+HTML with inline SVG — no JavaScript and no network calls — and every link between them is a relative file link:
+
+| Page | Source of truth | What it shows |
+| --- | --- | --- |
+| `canvas.html` | `cpm.json` lanes, nodes, edges | BPMN layout, manual vs automated fill, confidence bars, evidence badges |
+| `evidence.html` | node `evidence[]` + `evidenceAudit` | locator, verbatim quote, confidence, verified / mismatch / not audited |
+| `portfolio.html` | `value.outcome` | movement vs effort matrix, priority = movement ÷ activities, unquantified list |
+| `review.html` | verdicts, findings, `evidenceAudit.unresolved`, `diff.json` | what needs a decision and what changed since the last run |
+
+The canvas is the same layout function that writes the BPMN diagram interchange, so page and file cannot drift.
+`diff.json` is written by comparing the new CPM with the `cpm.json` already in the output folder: a first run has
+no baseline, a repeat run on unchanged sources reports zero changes, and an edited model reports added, removed and
+renamed nodes plus edge and scope changes.
 
 BPMN is deterministic: lanes are horizontal bands, columns are longest-path depth, IDs are preserved, and evidence
 travels in `<atlas:evidence>` extension elements. Re-running on unchanged sources produces byte-identical CPM,
@@ -275,10 +301,12 @@ must start with a known verb or be added to `VERBS` there.
 | Reproducible model | REQ-EXT-15 | Stable IDs, `promptVersion`, seed, source hashes |
 | Identity and compliance gate | REQ-VAL-01…06 | Delegated to `validate_extraction.py` |
 | BPMN 2.0 projection | REQ-VIZ-01…04 | Deterministic DI, IDs preserved, evidence in extension elements |
+| Canvas, provenance, value and review pages | REQ-VIZ-05…11 | Static HTML/SVG rendered from the CPM, no JavaScript |
+| Node-level version diff | REQ-DOC-06 | `diff.json` against the previous CPM in the output folder |
 
 Not implemented from the specification set: PDF, image and video interpretation (REQ-EXT-09, REQ-EXT-11), cross-source
-fusion (REQ-EXT-12), incremental extraction (REQ-EXT-13), BPMN import, and the interactive review surfaces described by
-the wireframes.
+fusion (REQ-EXT-12), incremental extraction (REQ-EXT-13), BPMN import, and the interactive review actions (accept,
+edit, dispute) described by the wireframes. The four views are generated, but they are read-only.
 
 ---
 
@@ -296,6 +324,8 @@ BPM/agent/
   providers.py        heuristic, Anthropic, OpenAI
   validation.py       validator bridge and evidence audit
   render.py           BPMN, Markdown, dashboard
+  views.py            canvas, evidence, portfolio and review pages
+  selftest.py         20 end-to-end checks
   examples/
     orders-service/   runnable demo repository and config
 ```

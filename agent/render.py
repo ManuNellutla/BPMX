@@ -393,6 +393,71 @@ DASHBOARD_CSS = """
 """
 
 
+ATLAS_CSS = """
+  .atlas-nav { display:flex; flex-wrap:wrap; gap:4px; align-items:center; padding:14px 0; border-bottom:1px solid var(--line); margin-bottom:4px; }
+  .atlas-nav .brand { font-weight:700; color:var(--blue-900); margin-right:18px; font-size:14px; letter-spacing:-0.01em; }
+  .atlas-nav .brand span { display:inline-block; background:var(--blue-800); color:#fff; border-radius:5px; padding:2px 6px; font-size:10px; margin-right:7px; letter-spacing:.04em; }
+  .atlas-nav a { font-size:12.5px; color:var(--muted); text-decoration:none; padding:5px 10px; border-radius:6px; }
+  .atlas-nav a:hover { background:var(--blue-50); color:var(--blue-700); }
+  .atlas-nav a.is-active { background:var(--blue-50); color:var(--blue-800); font-weight:650; box-shadow:inset 0 0 0 1px var(--blue-100); }
+  .atlas-nav .right { margin-left:auto; font-size:11.5px; color:var(--muted-2); }
+  .view-head { padding:22px 0 6px; border-bottom:1px solid var(--line); margin-bottom:22px; }
+  .view-head h1 { margin:0 0 6px; font-size:24px; color:var(--blue-900); letter-spacing:-0.02em; }
+  .view-head p { margin:0; color:var(--muted); font-size:13.5px; max-width:76ch; }
+  .view-head .meta { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+  .panel { background:#fff; border:1px solid var(--line); border-radius:10px; padding:18px 20px; margin:0 0 20px; }
+  .panel h3 { margin:0 0 4px; font-size:15px; color:var(--blue-900); }
+  .panel .sub { color:var(--muted); font-size:12px; margin-bottom:14px; }
+  .grid2 { display:grid; grid-template-columns:minmax(0,1.55fr) minmax(0,1fr); gap:18px; align-items:start; }
+  @media (max-width:960px) { .grid2 { grid-template-columns:1fr; } }
+  .detailgrid { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-top:14px; }
+  @media (max-width:960px) { .detailgrid { grid-template-columns:repeat(2,1fr); } }
+  .detailgrid .panel { margin:0; padding:14px 16px; }
+  .canvas-scroll { overflow-x:auto; border:1px solid var(--line); border-radius:8px; background:#fbfdff; }
+  .canvas-scroll svg { display:block; }
+  .legend { display:flex; flex-wrap:wrap; gap:16px; font-size:11.5px; color:var(--muted); margin-top:10px; }
+  .legend i { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:5px; vertical-align:-1px; }
+  .meter { height:5px; background:#eef2f6; border-radius:3px; overflow:hidden; }
+  .meter i { display:block; height:100%; background:var(--teal-700); }
+  .meter-row { display:flex; justify-content:space-between; font-size:11px; color:var(--muted); margin-top:5px; }
+  .ev { border:1px solid var(--line); border-radius:8px; padding:12px 14px; margin-bottom:10px; background:#fff; }
+  .ev-top { display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:11px; color:var(--muted); margin-bottom:8px; }
+  .ev-quote { margin:0; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:11.5px; line-height:1.6; color:#243b53; background:var(--blue-50); border-left:2px solid var(--blue-100); padding:8px 10px; border-radius:0 6px 6px 0; white-space:pre-wrap; word-break:break-word; }
+  .locator { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:11px; color:var(--blue-700); }
+  .node-card { border:1px solid var(--line); border-radius:10px; background:#fff; margin-bottom:14px; overflow:hidden; }
+  .node-card .hd { display:flex; flex-wrap:wrap; gap:10px; align-items:baseline; padding:12px 16px; border-bottom:1px solid var(--line); background:#fcfdff; }
+  .node-card .hd .nm { font-weight:650; color:var(--blue-900); font-size:13.5px; }
+  .node-card .hd .id { font-family:ui-monospace,monospace; font-size:10.5px; color:var(--muted-2); }
+  .node-card .bd { padding:14px 16px; }
+  .muted { color:var(--muted); }
+  .mono { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
+  .empty { color:var(--muted); font-size:13px; background:var(--blue-50); border:1px dashed var(--blue-100); border-radius:8px; padding:14px 16px; }
+  .add { color:var(--teal-700); } .del { color:var(--rose-700); } .mod { color:var(--amber-700); }
+  .matrixwrap { overflow-x:auto; }
+  .kpirow { display:grid; grid-template-columns:repeat(4,1fr); gap:14px; margin:20px 0 24px; }
+  @media (max-width:800px) { .kpirow { grid-template-columns:repeat(2,1fr); } }
+  .sec-h { margin:34px 0 14px; font-size:18px; color:var(--blue-900); letter-spacing:-0.01em; }
+"""
+
+NAV_ITEMS = (
+    ("index.html", "Overview"),
+    ("canvas.html", "Canvas"),
+    ("evidence.html", "Evidence"),
+    ("portfolio.html", "Value"),
+    ("review.html", "Review"),
+)
+
+
+def nav(active: str = "index.html") -> str:
+    links = "".join(
+        f'<a href="{href}" class="is-active">{label}</a>' if href == active
+        else f'<a href="{href}">{label}</a>'
+        for href, label in NAV_ITEMS
+    )
+    return ('<nav class="atlas-nav"><div class="brand"><span>PA</span>Process Atlas</div>'
+            f'{links}<div class="right">CPM 1.0 · static views</div></nav>')
+
+
 def dashboard(run: dict) -> str:
     project = run.get("project", {})
     processes = run.get("processes", [])
@@ -471,10 +536,11 @@ def dashboard(run: dict) -> str:
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{html.escape(project.get("name", "Process Atlas"))} — extraction report</title>
 <link rel="stylesheet" href="assets/styles.css">
-<style>{DASHBOARD_CSS}</style>
+<style>{DASHBOARD_CSS}{ATLAS_CSS}</style>
 </head>
 <body>
 <div class="wrap">
+  {nav("index.html")}
   <header class="atlas-head">
     <h1>{html.escape(project.get("name", "Process Atlas"))}</h1>
     <p>Process Atlas extraction report · project <code>{html.escape(project.get("id", ""))}</code></p>

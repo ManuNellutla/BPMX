@@ -13,6 +13,7 @@ Proves the parts that can regress independently of any model:
 
 from __future__ import annotations
 
+import html
 import json
 import tempfile
 import xml.etree.ElementTree as ET
@@ -23,7 +24,8 @@ import pipeline
 import render
 import sources
 import validation
-from config import discover_targets, load_config
+import views
+from config import discover_targets, load_config, slugify
 
 HERE = Path(__file__).resolve().parent
 EXAMPLE = HERE / "examples" / "orders-service"
@@ -56,6 +58,8 @@ def run() -> int:
           ", ".join(t.name for t in settings.targets))
 
     first_cpm = None
+    entries: list[dict] = []
+    models: dict[str, dict] = {}
     for target in settings.targets:
         chosen = pipeline._select_files(target, settings, files)
         own = [s for s in signals if s.file in {f.rel for f in chosen}]
@@ -91,6 +95,59 @@ def run() -> int:
 
         if first_cpm is None:
             first_cpm = process
+
+        folder = f"processes/{slugify(process.get('name') or 'process')}"
+        entries.append({
+            "id": process.get("id"),
+            "name": process.get("name"),
+            "domain": process.get("domain"),
+            "verdict": report["verdict"],
+            "score": report["score"],
+            "pattern": report.get("pattern"),
+            "activities": len(activities),
+            "lanes": len(process.get("lanes") or []),
+            "folder": folder,
+            "cpm": f"{folder}/cpm.json",
+            "bpmn": f"{folder}/process.bpmn",
+            "md": f"{folder}/process.md",
+            "report": f"{folder}/validation.json",
+            "audit": audit,
+            "findings": report.get("findings", []),
+            "value": process.get("value"),
+            "trigger": (process.get("scope") or {}).get("trigger"),
+            "outcome": (process.get("scope") or {}).get("outcome"),
+            "diff": {"available": False},
+        })
+        models[process.get("id") or process.get("name")] = process
+
+    project = {"id": settings.project_id, "name": settings.project_name, "domain": settings.domain}
+    run_meta = {
+        "provider": "heuristic",
+        "model": "offline",
+        "validatorVersion": validation.validator().VALIDATOR_VERSION,
+        "generatedAt": render.now(),
+        "processes": entries,
+        "project": project,
+    }
+    canvas = views.canvas_page(project, run_meta, entries, models)
+    node_total = sum(len(m.get("nodes", [])) for m in models.values())
+    check("views: canvas draws every node", canvas.count('class="nshape"') == node_total
+          and canvas.count("<svg") == len(entries), f"{node_total} nodes")
+
+    evidence = views.evidence_page(project, run_meta, entries, models)
+    first_quote = (first_cpm.get("nodes") or [{}])[0].get("evidence", [{}])[0].get("quote", "")
+    check("views: evidence ledger resolves quotes",
+          ">verified<" in evidence and html.escape(first_quote[:30]) in evidence)
+
+    portfolio = views.portfolio_page(project, run_meta, entries, models)
+    has_quantified = any((e.get("value") or {}).get("outcome") for e in entries)
+    check("views: portfolio ranks quantified outcomes",
+          "Priority matrix" in portfolio and "Ranked by priority" in portfolio
+          and (not has_quantified or "Unquantified" in portfolio))
+
+    review = views.review_page(project, run_meta, entries, models)
+    check("views: review shows queue and diff",
+          "Review queue" in review and "Version diff" in review and "Clean" in review)
 
     with tempfile.TemporaryDirectory() as tmp:
         empty = Path(tmp)

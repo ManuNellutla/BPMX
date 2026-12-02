@@ -64,8 +64,12 @@ python3 agent/atlas.py selftest
 # 2. extract the example repository
 python3 agent/atlas.py run agent/examples/orders-service --out agent/atlas-out
 
-# 3. open the generated report
+# 3. open the generated report and its four views
 xdg-open agent/atlas-out/prj_orders_platform/index.html
+xdg-open agent/atlas-out/prj_orders_platform/canvas.html      # BPMN canvas
+xdg-open agent/atlas-out/prj_orders_platform/evidence.html    # provenance ledger
+xdg-open agent/atlas-out/prj_orders_platform/portfolio.html   # value and priority
+xdg-open agent/atlas-out/prj_orders_platform/review.html      # queue and version diff
 ```
 
 Expected output:
@@ -150,15 +154,26 @@ Output per project:
 ```
 atlas-out/<projectId>/
   index.html                  dashboard: verdicts, scores, outcomes, quote verification
+  canvas.html                 BPMN canvas: lanes, flows, evidence counts, confidence, heat
+  evidence.html               provenance ledger: locator, quote, verification per element
+  portfolio.html              value matrix, priority ranking, unquantified list
+  review.html                 review queue, findings, unresolved quotes, version diff
   run.json                    manifest: files, signals, provider, findings, errors
   portfolio.json              scope and value per process
   processes/<slug>/
     cpm.json                  canonical process model
+    diff.json                 node-level diff against the previous run, if any
     process.bpmn              BPMN 2.0 projection with deterministic layout
     process.md                scope, actors, steps, decisions, value, evidence, validation
     extraction.json           provider envelope
     validation.json           gate report, metrics, findings, evidence audit
 ```
+
+The four view pages are generated from the CPM and the validation report — not from the design wireframes. They are
+static HTML with inline SVG, with no JavaScript and no network calls. `canvas.html` uses the same layout function as
+the BPMN DI export, so the page and the file cannot drift. `review.html` diffs the new CPM against the `cpm.json`
+already in the output folder: a first run has no baseline, a repeat run reports zero changes, and an edited model
+reports added, removed and renamed nodes along with edge and scope changes.
 
 The agent detects route handlers, Python decorators, queue consumers, cron jobs and exported functions. It maps each
 signal to a verb–object activity, a lane from path rules, a code locator and a verbatim quote. Decisions and business
@@ -355,11 +370,11 @@ Verification:
 
 ```bash
 python3 designs/prompts/validate_extraction.py --self-test   # 9/9 fixtures
-python3 agent/atlas.py selftest                                # 16/16 checks
+python3 agent/atlas.py selftest                                # 20/20 checks
 ```
 
-The agent self-test covers discovery, extraction, verdicts, quote resolution, BPMN parsing, deterministic IDs and
-abstention on a repository with no process signals.
+The agent self-test covers discovery, extraction, verdicts, quote resolution, BPMN parsing, deterministic IDs,
+rendering of the four views and abstention on a repository with no process signals.
 
 | Capability | Status |
 | --- | --- |
@@ -368,13 +383,15 @@ abstention on a repository with no process signals.
 | Evidence audit against source files | Implemented |
 | BPMN 2.0 export with DI | Implemented |
 | Markdown documentation and HTML report | Implemented |
+| Canvas, evidence, value and review pages | Implemented, static HTML/SVG |
+| Node-level version diff between runs | Implemented |
 | Offline heuristic provider | Implemented |
 | Anthropic and OpenAI providers | Implemented, require API key |
 | PDF, image and video interpretation | Specified, not implemented |
 | Cross-source fusion | Specified, not implemented |
 | Incremental extraction | Specified, not implemented |
 | BPMN 2.0 import | Specified, not implemented |
-| Interactive review UI | Specified as wireframes, not implemented |
+| Interactive review actions (accept, edit, dispute) | Specified as wireframes, not implemented |
 
 ---
 
@@ -395,7 +412,8 @@ BPMX/
 │   ├── providers.py              heuristic, Anthropic, OpenAI
 │   ├── validation.py             validator bridge and evidence audit
 │   ├── render.py                 BPMN, Markdown, dashboard
-│   ├── selftest.py               16 end-to-end checks
+│   ├── views.py                  canvas, evidence, portfolio and review pages
+│   ├── selftest.py               20 end-to-end checks
 │   ├── README.md                 agent reference
 │   ├── examples/
 │   │   └── orders-service/       runnable demo repository and config
